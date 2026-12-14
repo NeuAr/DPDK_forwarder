@@ -213,6 +213,8 @@ sudo dpdk-devbind.py --bind=vfio-pci 0000:03:00.0 0000:03:00.1
 
 After binding, the kernel interfaces of these cards disappear, so do not bind the card used for remote access.
 
+In the `interface` and `pci` modes, cards that expose several ports under one PCI address are not supported.
+
 `pcap` mode: the names must end with `.pcap`. A separate file `<name>_<queue number>.pcap` is used for every queue (For example, `rx_file_0.pcap`, `tx_file_0.pcap`). The program does not stop by itself when the end of the input file is reached, it waits for `SIGINT`.
 
 `af_packet` mode: the interfaces must exist and be up, the name must be at most 15 characters long and must not contain a comma, `rx_source` and `tx_destination` must be different interfaces. The number of forward lcores is at most 16.
