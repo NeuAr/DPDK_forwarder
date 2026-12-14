@@ -15,7 +15,8 @@ enum fwd_overflow_mode : uint8_t {
 enum fwd_network_mode : uint8_t {
 	FWD_NETWORK_MODE_INTERFACE = 0,
 	FWD_NETWORK_MODE_PCAP = 1,
-	FWD_NETWORK_MODE_AF_PACKET = 2
+	FWD_NETWORK_MODE_AF_PACKET = 2,
+	FWD_NETWORK_MODE_PCI = 3
 };
 
 enum fwd_ip_version : uint8_t {

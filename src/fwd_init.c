@@ -41,6 +41,7 @@ constexpr char FWD_INIT_CONFIG_OVERFLOW_MODE_REMOVE_OLDEST[] = "remove_oldest";
 constexpr char FWD_INIT_CONFIG_NETWORK_MODE_INTERFACE[] = "interface";
 constexpr char FWD_INIT_CONFIG_NETWORK_MODE_PCAP[] = "pcap";
 constexpr char FWD_INIT_CONFIG_NETWORK_MODE_AF_PACKET[] = "af_packet";
+constexpr char FWD_INIT_CONFIG_NETWORK_MODE_PCI[] = "pci";
 
 constexpr char FWD_INIT_CONFIG_NETWORK_SECTION[] = "net";
 constexpr char FWD_INIT_CONFIG_LCORE_SECTION[] = "lcore";
@@ -253,15 +254,19 @@ static enum fwd_network_mode __fwd_init_get_config_network_mode_value(
 	if (strcmp(value, FWD_INIT_CONFIG_NETWORK_MODE_AF_PACKET) == 0)
 		return FWD_NETWORK_MODE_AF_PACKET;
 
+	if (strcmp(value, FWD_INIT_CONFIG_NETWORK_MODE_PCI) == 0)
+		return FWD_NETWORK_MODE_PCI;
+
 	rte_exit(
 		EXIT_FAILURE, 
-		"Config value [%s:%s] isn't a network mode value (%s) [%s|%s|%s]\n", 
+		"Config value [%s:%s] isn't a network mode value (%s) [%s|%s|%s|%s]\n", 
 		section, 
 		name, 
 		value,
 		FWD_INIT_CONFIG_NETWORK_MODE_INTERFACE,
 		FWD_INIT_CONFIG_NETWORK_MODE_PCAP,
-		FWD_INIT_CONFIG_NETWORK_MODE_AF_PACKET);
+		FWD_INIT_CONFIG_NETWORK_MODE_AF_PACKET, 
+		FWD_INIT_CONFIG_NETWORK_MODE_PCI);
 }
 
 static FILE* __fwd_init_open_log_file(

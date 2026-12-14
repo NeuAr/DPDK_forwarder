@@ -216,7 +216,10 @@ static __rte_always_inline void __fwd_flow_storage_prefetch_flow(
 }
 
 static inline uint32_t __fwd_flow_storage_update_flows(
-	struct fwd_flow_storage* flow_storage, struct fwd_flow_batch* flow_batch, uint64_t modify_version) {
+	struct fwd_flow_storage* flow_storage, 
+	struct fwd_flow_batch* flow_batch, 
+	uint64_t modify_version, 
+	uint64_t flow_idle_timeout) {
 	assert(flow_storage != nullptr);
 	assert(flow_batch != nullptr);
 
@@ -253,6 +256,13 @@ static inline uint32_t __fwd_flow_storage_update_flows(
 		}
 
 		const struct fwd_update* update = flow_batch->updates[current];
+		if (unlikely(update->timestamp - flow->last_update >= flow_idle_timeout)) {
+			flow->rx_count = 0;
+			flow->rx_size = 0;
+			flow->tx_count = 0;
+			flow->tx_size = 0;
+		}
+
 		flow->version = modify_version;
 		flow->last_update = update->timestamp;
 		if (update->type == FWD_UPDATE_RX || update->type == FWD_UPDATE_RX_TX) {
@@ -273,15 +283,18 @@ static __rte_always_inline uint32_t __fwd_flow_storage_modify_flows(
 	struct fwd_flow_storage* flow_storage, 
 	struct fwd_flow_batch* ipv4_flow_batch, 
 	struct fwd_flow_batch* ipv6_flow_batch, 
-	uint64_t modify_version) {
+	uint64_t modify_version, 
+	uint64_t flow_idle_timeout) {
 	assert(flow_storage != nullptr);
 	assert(ipv4_flow_batch != nullptr);
 	assert(ipv6_flow_batch != nullptr);
 
 	__fwd_flow_storage_init_flows(flow_storage, ipv4_flow_batch);
 	__fwd_flow_storage_init_flows(flow_storage, ipv6_flow_batch);
-	uint32_t success_result_count = __fwd_flow_storage_update_flows(flow_storage, ipv4_flow_batch, modify_version);
-	success_result_count += __fwd_flow_storage_update_flows(flow_storage, ipv6_flow_batch, modify_version);
+	uint32_t success_result_count = __fwd_flow_storage_update_flows(
+		flow_storage, ipv4_flow_batch, modify_version, flow_idle_timeout);
+	success_result_count += __fwd_flow_storage_update_flows(
+		flow_storage, ipv6_flow_batch, modify_version, flow_idle_timeout);
 	return success_result_count;
 }
 
@@ -336,7 +349,7 @@ static __rte_always_inline bool fwd_flow_storage_complete_branch(struct fwd_flow
 }
 
 static __rte_always_inline bool fwd_flow_storage_set(
-	struct fwd_flow_storage* flow_storage, const struct fwd_update* update) {
+	struct fwd_flow_storage* flow_storage, const struct fwd_update* update, uint64_t flow_idle_timeout) {
 	assert(flow_storage != nullptr);
 	assert(update != nullptr);
 	assert(update->ip_version == FWD_IPV4 || update->ip_version == FWD_IPV6);
@@ -383,6 +396,13 @@ static __rte_always_inline bool fwd_flow_storage_set(
 			*flow = *readonly_flow;
 	}
 
+	if (unlikely(update->timestamp - flow->last_update >= flow_idle_timeout)) {
+		flow->rx_count = 0;
+		flow->rx_size = 0;
+		flow->tx_count = 0;
+		flow->tx_size = 0;
+	}
+
 	flow->version = modify_version;
 	flow->last_update = update->timestamp;
 	if (update->type == FWD_UPDATE_RX || update->type == FWD_UPDATE_RX_TX) {
@@ -399,14 +419,19 @@ static __rte_always_inline bool fwd_flow_storage_set(
 }
 
 static __rte_always_inline uint32_t fwd_flow_storage_set_batch(
-	struct fwd_flow_storage* flow_storage, struct fwd_update* const * updates, uint32_t count, bool* results) {
+	struct fwd_flow_storage* flow_storage, 
+	struct fwd_update* const * updates, 
+	uint32_t count, 
+	uint64_t flow_idle_timeout, 
+	bool* results) {
 	assert(flow_storage != nullptr);
 	assert(updates != nullptr);
+	
 	if (unlikely(count == 0))
 		return 0;
 
 	if (count == 1) {
-		bool result = fwd_flow_storage_set(flow_storage, updates[0]);
+		bool result = fwd_flow_storage_set(flow_storage, updates[0], flow_idle_timeout);
 		if (results != nullptr)
 			results[0] = result;
 
@@ -493,14 +518,19 @@ static __rte_always_inline uint32_t fwd_flow_storage_set_batch(
 			ipv6_flow_batch = &ipv6_flow_batches[update_position];
 			update_position = (update_position + 1) % 2;
 			success_result_count += __fwd_flow_storage_modify_flows(
-				flow_storage, ipv4_flow_batch, ipv6_flow_batch, modify_version);
+				flow_storage, ipv4_flow_batch, ipv6_flow_batch, modify_version, flow_idle_timeout);
 		}
 		
 		++batch_number;
 	}
 
 	success_result_count += __fwd_flow_storage_modify_flows(
-		flow_storage, &ipv4_flow_batches[update_position], &ipv6_flow_batches[update_position], modify_version);
+		flow_storage, 
+		&ipv4_flow_batches[update_position], 
+		&ipv6_flow_batches[update_position], 
+		modify_version, 
+		flow_idle_timeout);
+	
 	return success_result_count;
 }
 
