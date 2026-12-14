@@ -50,8 +50,10 @@ static __rte_always_inline bool __fwd_track_process_update_batch(
 	if (received_count == 0)
 		return false;
 
+	uint64_t flow_idle_timeout = global_config->flow_idle_timeout_tsc;
 	bool set_results[FWD_TRACK_BATCH_SIZE];
-	uint32_t set_count = fwd_flow_storage_set_batch(flow_storage, update_batch, received_count, set_results);
+	uint32_t set_count = fwd_flow_storage_set_batch(
+		flow_storage, update_batch, received_count, flow_idle_timeout, set_results);
 	if (likely(set_count == received_count)) {
 		__fwd_track_free_update_batch(update_bus, update_batch, received_count);
 		return true;
@@ -62,8 +64,8 @@ static __rte_always_inline bool __fwd_track_process_update_batch(
 	enum fwd_overflow_mode overflow_mode = global_config->flow_storage_overflow_mode;
 	uint64_t running_time = current_timestamp - global_config->timestamp_base_tsc;
 	uint32_t expired_count = 0;
-	if (likely(running_time > global_config->flow_idle_timeout_tsc)) {
-		uint64_t expired_timestamp = current_timestamp - global_config->flow_idle_timeout_tsc;
+	if (likely(running_time > flow_idle_timeout)) {
+		uint64_t expired_timestamp = current_timestamp - flow_idle_timeout;
 		if (overflow_mode == FWD_OVERFLOW_MODE_REJECT_NEW) {
 			expired_count = fwd_flow_storage_remove_all_expired(flow_storage, expired_timestamp, FWD_IPV4);
 			expired_count += fwd_flow_storage_remove_all_expired(flow_storage, expired_timestamp, FWD_IPV6);
@@ -92,7 +94,8 @@ static __rte_always_inline bool __fwd_track_process_update_batch(
 
 		assert(retry_count == unset_count);
 
-		set_count += fwd_flow_storage_set_batch(flow_storage, retry_update_batch, unset_count, set_results);
+		set_count += fwd_flow_storage_set_batch(
+			flow_storage, retry_update_batch, unset_count, flow_idle_timeout, set_results);
 		if (likely(set_count == received_count)) {
 			__fwd_track_free_update_batch(update_bus, update_batch, received_count);
 			return true;
@@ -112,12 +115,12 @@ static __rte_always_inline bool __fwd_track_process_update_batch(
 			struct fwd_update* update = current_update_batch[current];
 			assert(update != nullptr);
 
-			if (!fwd_flow_storage_set(flow_storage, update)) {
+			if (!fwd_flow_storage_set(flow_storage, update, flow_idle_timeout)) {
 				++overflow_flow_storage_count;
 				[[maybe_unused]] bool removed = fwd_flow_storage_remove_minimum(flow_storage, update->ip_version);
 				assert(removed);
 
-				[[maybe_unused]] bool set_result = fwd_flow_storage_set(flow_storage, update);
+				[[maybe_unused]] bool set_result = fwd_flow_storage_set(flow_storage, update, flow_idle_timeout);
 				assert(set_result);
 			}
 		}

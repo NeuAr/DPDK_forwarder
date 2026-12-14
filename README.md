@@ -1,4 +1,4 @@
-# dpdk_forwarder
+# DPDK_forwarder
 
 A DPDK application that receives packets from one network interface, rewrites their MAC addresses and transmits them to another interface.
 At the same time it keeps per-flow statistics and periodically writes them to CSV files.
@@ -35,7 +35,7 @@ Unsent packets stay in the lcore buffer and are sent again. Small batches are ac
 Details:
 
 - One VLAN tag (802.1Q) or two (QinQ 0x88A8 followed by 802.1Q) are supported. The tags stay in the packet. Three or more tags: the packet is considered non-IP and dropped.
-- The IPv4 header checksum is verified: if the driver has not verified it in hardware, it is verified in software. If the driver reports that there is no checksum, it is recalculated and the packet is accepted. This behavior is controlled by the macros `FWD_CHECK_IPV4_HEADER_CHECKSUM` and `FWD_RECALCULATE_IPV4_HEADER_NONE_CHECKSUM` in `fwd_configuration.h` (Enabled by default). To disable one of them, comment out its line and rebuild the program.
+- The IPv4 header checksum is verified: the RX checksum offload is enabled if the port supports it, otherwise (or if the driver has not verified the checksum) it is verified in software. If the driver reports that there is no checksum, it is recalculated and the packet is accepted. This behavior is controlled by the macros `FWD_CHECK_IPV4_HEADER_CHECKSUM` and `FWD_RECALCULATE_IPV4_HEADER_NONE_CHECKSUM` in `fwd_configuration.h` (Enabled by default). To disable one of them, comment out its line and rebuild the program.
 - In every forwarded packet (Including packets not added to the statistics) the source MAC is replaced with the MAC of the destination port and the destination MAC with `dst_mac` from the config. The rest of the packet is not changed.
 - If the destination port does not accept packets, they stay in the lcore buffer and are sent again. Packets that do not fit into the buffer, and packets left at the forced send, are dropped and counted in `Lost packets`.
 
@@ -51,13 +51,15 @@ Four values are stored for every flow:
 The packet size is the length of the whole frame: Ethernet header, VLAN tags, IP and everything after them. The Ethernet frame check sequence (FCS) is not included.
 The TX counter grows only after the destination port has accepted the packet. While a packet waits for a repeated send, it is counted in RX only.
 
-The flow table has a limited size (`ipv4_capacity`, `ipv6_capacity`, separately for every forward lcore). When there is no room for a new flow, the flows that received no packets for longer than `idle_timeout_s` are removed first.
+The flow table has a limited size (`ipv4_capacity`, `ipv6_capacity`, separately for every forward lcore). When there is no room for a new flow, the flows that received no packets for `idle_timeout_s` or longer are removed first.
 If there is still no room, `eviction_mode` applies: with `reject_new` the new flow is rejected (Its packets are still forwarded), with `remove_oldest` the flow that has not received packets for the longest time is evicted.
+
+If a flow receives a packet after `idle_timeout_s` or more without packets, it is treated as a new flow: its counters start from zero.
 
 ### 1.4. Statistics files
 
 The files are created in the directory `dir` (A relative path is counted from the launch directory). The delimiter is `;`, the time is UTC, the format is `dd.mm.yyyy hh:mm:ss.mmm`.
-New rows are appended every `tracking_interval_ms` milliseconds. When the program stops, the final version is written, so for every key the last row in a file is the final one.
+New rows are appended every `tracking_interval_ms` milliseconds. When the program stops, the final version is written, so for every key the last row in a file is the final one. If a flow was idle for `idle_timeout_s` or longer, the later rows contain only the values counted after the idle period.
 
 **`flow_lcore_<id>.csv`** - one file per forward lcore (`<id>` is the number of this lcore). Every version contains only the flows changed since the previous version.
 
@@ -104,6 +106,7 @@ The program stops on `SIGINT` (Ctrl+C). The forward lcores send everything left 
 - CMake 3.21 or newer, `pkg-config`.
 - DPDK 23.11 or newer with the development files (`libdpdk-dev` in Ubuntu, it also installs `libpcap-dev`, which the `pcap` mode needs).
 - Configured hugepages and permission to use them.
+- For the `pci` mode: `dpdk-devbind.py` (package `dpdk` in Ubuntu) and an enabled IOMMU for `vfio-pci`.
 - For the tests: Python 3.12 or newer.
 - For the test that requires root: `ip` (iproute2), `ethtool`, `sysctl` (procps) and `sudo` rights.
 
@@ -184,7 +187,7 @@ Run:
 sudo build/release/src/dpdk_forwarder --config config.ini
 ```
 
-The `interface` and `af_packet` modes require root. In the `pcap` mode the test `base_test` is started without root (Provided that the user has access to hugepages).
+The `interface`, `pci` and `af_packet` modes require root. In the `pcap` mode the test `base_test` is started without root (Provided that the user has access to hugepages).
 
 ## 4. Configuration file
 
@@ -195,9 +198,20 @@ INI format, an example is `config_example.ini`.
 | Parameter | Meaning |
 |---|---|
 | `dst_mac` | Destination MAC address written to all forwarded packets |
-| `mode` | `interface` - a network card (By interface name), `pcap` - pcap files, `af_packet` - Linux kernel interfaces (veth, tap) through AF_PACKET |
-| `rx_source` | Where to receive from: an interface name (`interface`, `af_packet`) or a pcap file name (`pcap`) |
-| `tx_destination` | Where to send to: an interface name or a pcap file name |
+| `mode` | `interface` - a network card by its interface name, `pci` - a network card by its PCI address, `pcap` - pcap files, `af_packet` - Linux kernel interfaces (veth, tap) through AF_PACKET |
+| `rx_source` | Where to receive from: an interface name (`interface`, `af_packet`), a PCI address (`pci`) or a pcap file name (`pcap`) |
+| `tx_destination` | Where to send to: an interface name, a PCI address or a pcap file name |
+
+`interface` mode: the card stays bound to its kernel driver, so the mode works only with NICs whose DPDK driver supports this (bifurcated drivers, for example `mlx5`).
+
+`pci` mode: the address is written as `0000:03:00.0` or `03:00.0`, `rx_source` and `tx_destination` must be different devices. The card must be bound to a DPDK compatible driver before the start (not needed for bifurcated drivers):
+
+```bash
+sudo modprobe vfio-pci
+sudo dpdk-devbind.py --bind=vfio-pci 0000:03:00.0 0000:03:00.1
+```
+
+After binding, the kernel interfaces of these cards disappear, so do not bind the card used for remote access.
 
 `pcap` mode: the names must end with `.pcap`. A separate file `<name>_<queue number>.pcap` is used for every queue (For example, `rx_file_0.pcap`, `tx_file_0.pcap`). The program does not stop by itself when the end of the input file is reached, it waits for `SIGINT`.
 

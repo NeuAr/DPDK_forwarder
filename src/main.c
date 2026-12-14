@@ -16,6 +16,7 @@
 #include <rte_lcore.h>
 #include <rte_malloc.h>
 #include <rte_mbuf.h>
+#include <rte_mbuf_core.h>
 #include <rte_memory.h>
 #include <rte_mempool.h>
 
@@ -97,6 +98,9 @@ static uint16_t __fwd_main_setup_port(
 		port_config.rxmode.mq_mode = RTE_ETH_MQ_RX_RSS;
 		port_config.rx_adv_conf.rss_conf.rss_hf = rss_hash_functions;
 	}
+
+	if (device_info.rx_offload_capa & RTE_ETH_RX_OFFLOAD_IPV4_CKSUM)
+		port_config.rxmode.offloads |= RTE_ETH_RX_OFFLOAD_IPV4_CKSUM;
 
 	result = rte_eth_dev_configure(port_id, queue_count, queue_count, &port_config);
 	if (unlikely(result != 0))

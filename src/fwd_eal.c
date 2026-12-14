@@ -17,6 +17,7 @@
 #include <rte_config.h>
 #include <rte_eal.h>
 #include <rte_errno.h>
+#include <rte_pci.h>
 
 #include "fwd_common.h"
 #include "fwd_eal.h"
@@ -212,6 +213,17 @@ static void __fwd_eal_get_interface_pci_address(const char* interface_name, char
 	}
 
 	rte_exit(EXIT_FAILURE, "Interface (%s) isn't backed by a PCI device\n", interface_name);
+}
+
+static void __fwd_eal_normalize_pci_address(const char* config_address, char* pci_address) {
+	assert(config_address != nullptr);
+	assert(pci_address != nullptr);
+
+	struct rte_pci_addr parsed_address;
+	if (unlikely(rte_pci_addr_parse(config_address, &parsed_address) != 0))
+		rte_exit(EXIT_FAILURE, "Error during parsing the PCI address (%s)\n", config_address);
+
+	rte_pci_device_name(&parsed_address, pci_address, FWD_EAL_PCI_ADDRESS_SIZE);
 }
 
 static void __fwd_eal_parse_pcap_path(const char* pcap_base_path, struct fwd_eal_pcap_file* pcap_file) {
@@ -422,14 +434,22 @@ struct fwd_eal_port_names* fwd_eal_create_port_names(const struct fwd_init_confi
 	if (port_names == nullptr)
 		rte_exit(EXIT_FAILURE, "Error during allocation memory for the EAL port names\n");
 
-	if (likely(init_config->network_mode == FWD_NETWORK_MODE_INTERFACE)) {
+	if (likely(init_config->network_mode == FWD_NETWORK_MODE_INTERFACE || 
+		init_config->network_mode == FWD_NETWORK_MODE_PCI)) {
 		port_names->src = malloc(FWD_EAL_PCI_ADDRESS_SIZE);
 		port_names->dst = malloc(FWD_EAL_PCI_ADDRESS_SIZE);
 		if (unlikely(port_names->src == nullptr || port_names->dst == nullptr))
 			rte_exit(EXIT_FAILURE, "Error during allocation memory for the EAL port names\n");
 
-		__fwd_eal_get_interface_pci_address(init_config->rx_source, port_names->src);
-		__fwd_eal_get_interface_pci_address(init_config->tx_destination, port_names->dst);
+		if (init_config->network_mode == FWD_NETWORK_MODE_PCI) {
+			__fwd_eal_normalize_pci_address(init_config->rx_source, port_names->src);
+			__fwd_eal_normalize_pci_address(init_config->tx_destination, port_names->dst);
+		}
+		else {
+			__fwd_eal_get_interface_pci_address(init_config->rx_source, port_names->src);
+			__fwd_eal_get_interface_pci_address(init_config->tx_destination, port_names->dst);
+		}
+
 		if (unlikely(strcmp(port_names->src, port_names->dst) == 0))
 			rte_exit(EXIT_FAILURE, "RX source and TX destination point to the same device (%s)\n", port_names->src);
 	}
@@ -533,7 +553,8 @@ struct fwd_eal_arguments* fwd_eal_create_argument_list(
 	assert((size_t)written_count <= FWD_EAL_UINT32_T_MAXIMUM_DIGITS_COUNT);
 
 	++eal_arguments->count;
-	if (likely(init_config->network_mode == FWD_NETWORK_MODE_INTERFACE)) {
+	if (likely(init_config->network_mode == FWD_NETWORK_MODE_INTERFACE || 
+		init_config->network_mode == FWD_NETWORK_MODE_PCI)) {
 		eal_arguments->list[eal_arguments->count] = strdup(FWD_EAL_PCI_ALLOW_ARGUMENT_NAME);
 		++eal_arguments->count;
 		eal_arguments->list[eal_arguments->count] = strdup(port_names->src);

@@ -461,13 +461,16 @@ static __rte_always_inline void __fwd_forward_transmit(
 }
 
 static __rte_always_inline void __fwd_forward_complete_sent(
-	struct fwd_packet_batch* packet_batch, struct fwd_tx_queue* tx_queue, const struct fwd_send_state* send_state) {
+	struct fwd_packet_batch* packet_batch, 
+	struct fwd_tx_queue* tx_queue, 
+	const struct fwd_send_state* send_state, 
+	uint64_t timestamp) {
 	assert(packet_batch != nullptr);
 	assert(tx_queue != nullptr);
 	assert(send_state != nullptr);
 	assert(send_state->sent_count > 0);
 
-	tx_queue->last_send_timestamp = rte_rdtsc();
+	tx_queue->last_send_timestamp = timestamp;
 	if (likely(tx_queue->trackable_mask != 0)) {
 		uint32_t tx_queue_sent_count = RTE_MIN(send_state->tx_queue_start_size, send_state->sent_count);
 		uint32_t trackable_count;
@@ -565,7 +568,8 @@ static __rte_always_inline void __fwd_forward_keep_unsent(
 static __rte_always_inline void __fwd_forward_send(
 	struct fwd_packet_batch* packet_batch, 
 	struct fwd_tx_queue* tx_queue, 
-	struct fwd_forward_lcore_config* lcore_config) {
+	struct fwd_forward_lcore_config* lcore_config, 
+	uint64_t timestamp) {
 	assert(packet_batch != nullptr);
 	assert(packet_batch->size <= FWD_FORWARD_BATCH_SIZE);
 	assert(tx_queue != nullptr);
@@ -597,7 +601,7 @@ static __rte_always_inline void __fwd_forward_send(
 	}
 
 	if (send_state.sent_count > 0)
-		__fwd_forward_complete_sent(packet_batch, tx_queue, &send_state);
+		__fwd_forward_complete_sent(packet_batch, tx_queue, &send_state, timestamp);
 
 	if (likely(tx_queue->size == 0))
 		tx_queue->trackable_mask = 0;
@@ -699,27 +703,29 @@ int fwd_forward(void* lcore_config_argument) {
 	tx_queue.update_pool = &update_pools[1];
 	fwd_update_pool_refill(tx_queue.update_pool, false);
 
+	uint64_t current_timestamp = rte_rdtsc();
 	__fwd_forward_receive(&packet_batches[0], global_config->src_port_id, lcore_config->src_queue_id);
 	uint32_t executable_packet_batch_number = 0;
 	uint32_t fillable_packet_batch_number = 1;
 	while (!atomic_load_explicit(&fwd_force_quit, memory_order_acquire)) {
-		uint64_t current_timestamp = rte_rdtsc();
 		if (unlikely(current_timestamp - tx_queue.last_send_timestamp > force_send_interval))
 			__fwd_forward_force_send(&tx_queue, current_timestamp, lcore_config);
 
+		current_timestamp = rte_rdtsc();
 		struct fwd_packet_batch* executable_packet_batch = &packet_batches[executable_packet_batch_number];
 		__fwd_forward_process(executable_packet_batch, lcore_config);
 		struct fwd_packet_batch* fillable_packet_batch = &packet_batches[fillable_packet_batch_number];
 		__fwd_forward_receive(fillable_packet_batch, global_config->src_port_id, lcore_config->src_queue_id);
-		__fwd_forward_send(executable_packet_batch, &tx_queue, lcore_config);
+		__fwd_forward_send(executable_packet_batch, &tx_queue, lcore_config, current_timestamp);
 		executable_packet_batch_number = (executable_packet_batch_number + 1) % 2;
 		fillable_packet_batch_number = (fillable_packet_batch_number + 1) % 2;
 	}
 
+	current_timestamp = rte_rdtsc();
 	struct fwd_packet_batch* filled_packet_batch = &packet_batches[executable_packet_batch_number];
 	__fwd_forward_process(filled_packet_batch, lcore_config);
-	__fwd_forward_send(filled_packet_batch, &tx_queue, lcore_config);
-	__fwd_forward_force_send(&tx_queue, rte_rdtsc(), lcore_config);
+	__fwd_forward_send(filled_packet_batch, &tx_queue, lcore_config, current_timestamp);
+	__fwd_forward_force_send(&tx_queue, current_timestamp, lcore_config);
 	atomic_store_explicit(&lcore_config->forward_completed, true, memory_order_release);
 
 	FWD_LOG_DEBUG("Forward lcore with ID %u has been completed\n", lcore_config->lcore_id);
